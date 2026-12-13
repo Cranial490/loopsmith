@@ -1,6 +1,6 @@
 # loopsmith
 
-Run your issue loop on autopilot: **pick GitHub issues → implement → AI review → fix until score ≥ 8 → approve → merge**, with a live UI. Each stage can use a different agent CLI (Claude Code, Codex, Pi, or any other CLI), and you can add your own stages.
+Run your issue loop on autopilot: **pick GitHub issues → implement → AI review → fix until score ≥ 8 → approve → merge**, with a live UI. Each stage can use a different agent CLI (Claude Code, Codex, Google Antigravity CLI, Pi, or any other CLI), and you can add your own stages.
 
 ```
 issue ─▶ worktree ─▶ Implement (claude) ─▶ AI review (codex) ──score ≥ 8──▶ Human approval ─▶ Merge PR
@@ -36,7 +36,7 @@ You can also link it: `npm link`, then run `loopsmith` inside any repo.
   - `approval`: waits for you in the UI. In **hands-off** mode (a checkbox when you start runs) it passes on its own.
 - **Safety limits.** `maxRuns` on a stage stops endless loops. The run goes to *needs attention*, and you can resume it with the limits reset.
 - **Restart-safe.** State is in `<repo>/.loopsmith/` (git-ignored). If loopsmith stops, running runs show as *interrupted*. Press *Resume* to run that stage again.
-- **Live view.** Every stage streams its log to the UI. Claude Code and Codex output is formatted: agent messages (Markdown), expandable tool calls and commands, highlighted errors, and folded startup noise. A Raw toggle shows the original stdout/stderr, which is always saved, and you can copy it. You can also see the exact prompt and the final output of each step.
+- **Live view.** Every stage streams its log to the UI. Claude Code, Codex, and Antigravity logs show agent messages (Markdown), expandable tool calls and commands, highlighted errors, and folded startup noise. A Raw toggle shows the original stdout/stderr, which is always saved, and you can copy it. You can also see the exact prompt and the final output of each step.
 
 ## Handoff notes between agents
 
@@ -115,7 +115,10 @@ Defaults (the Codex and Pi flags are from their docs and are not tested here; ch
 |---|---|---|
 | claude | `claude -p <prompt> --dangerously-skip-permissions --output-format stream-json --verbose` | `… --resume <id>` |
 | codex | `codex exec --json --dangerously-bypass-approvals-and-sandbox --output-last-message <file> <prompt>` | `codex exec <flags> resume <id> <prompt>` |
+| antigravity | `agy --dangerously-skip-permissions --output-format stream-json -p <prompt>` | `agy --conversation <id> <same flags> -p <prompt>` |
 | pi | `pi -p --session-id <new id> <prompt>` | `pi -p --session <id> <prompt>` |
+
+To use Antigravity, install `agy` on your PATH and run it once to sign in. Open **Pipeline**, choose **Google Antigravity CLI** for an agent stage, and save. The model picker reads the slugs from `agy models`. [Google Antigravity CLI setup](https://antigravity.google/docs/cli/getting-started/)
 
 If your Pi version does not know `--session-id`, remove that flag and the `resumeArgs`. loopsmith then uses the fallback `pi -c -p`.
 
@@ -126,6 +129,7 @@ Each agent step shows the tokens its CLI reported: input, output, cache read, ca
 - **Claude Code** (`claude-stream-json`): the `result` event's `usage` is the usage of that one `claude -p` process, also when it resumes a session. `input_tokens` excludes cache, `cache_read_input_tokens` / `cache_creation_input_tokens` are the cache read / write. While it runs, the `assistant` events give a live estimate (each message counted once, by message id); the final `result` replaces it.
 - **Codex** (`codex-json`, `codex exec --json`): `turn.completed.usage` is the running total of the whole Codex session, and its `input_tokens` includes `cached_input_tokens`. loopsmith stores this total and subtracts the total of the earlier step in the same session, so a resumed session is not counted twice. Usage appears when the turn completes.
 - **Codex text output** (older configs without `--json`): only the `tokens used` number (a session running total; Codex counts it without cached input), shown as a total without a breakdown. Older saved configs with the untouched default Codex args are upgraded to `--json` automatically.
+- **Google Antigravity CLI** (`antigravity-stream-json`) reports conversation totals in the final result. Loopsmith subtracts the previous result when a stage resumes that conversation and includes cache reads in the displayed total.
 - Custom harnesses report no usage unless they use one of these formats.
 
 ## Safety

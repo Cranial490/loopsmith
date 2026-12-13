@@ -4,9 +4,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
-import { defaultConfig, loadConfig, validateConfig } from "../server/config.ts";
+import { defaultConfig, loadConfig, saveConfig, validateConfig } from "../server/config.ts";
 import { Engine, withModel, type Run } from "../server/engine.ts";
-import { DemoHost } from "../server/demo.ts";
+import { defaultDemoConfig, DemoHost } from "../server/demo.ts";
 import { parseBlockers } from "../server/github.ts";
 import { parseCodexModels } from "../server/models.ts";
 import { evalCondition, extractVars, render } from "../server/template.ts";
@@ -46,12 +46,49 @@ test("model args go before the prompt, or at the end", () => {
   assert.deepEqual(withModel(["exec", "--json", "resume", "{{sessionId}}", "{{prompt}}"], m), ["exec", "--json", "resume", "{{sessionId}}", "--model", "{{model}}", "{{prompt}}"]);
   assert.deepEqual(withModel(["run", "--prompt={{prompt}}"], m), ["run", "--prompt={{prompt}}", "--model", "{{model}}"]);
   assert.deepEqual(withModel(["-p", "{{prompt}}"], []), ["-p", "{{prompt}}"]);
+  assert.deepEqual(withModel(["--conversation", "{{sessionId}}", "-p", "{{prompt}}"], m), ["--conversation", "{{sessionId}}", ...m, "-p", "{{prompt}}"]);
   // A model already in the harness args is replaced, not given twice.
   assert.deepEqual(withModel(["exec", "--model", "gpt-6-astra", "resume", "{{sessionId}}", "{{prompt}}"], m), ["exec", "--model", "{{model}}", "resume", "{{sessionId}}", "{{prompt}}"]);
 });
 
 test("codex model list: every slug from `codex debug models`", () => {
   assert.deepEqual(parseCodexModels(JSON.stringify({ models: [{ slug: "gpt-6-astra", visibility: "list" }, { slug: "gpt-reserve", visibility: "hide" }] })), ["gpt-6-astra", "gpt-reserve"]);
+});
+
+test("older pipelines gain Antigravity while preserving custom harnesses and saved removals", (t) => {
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), "ls-config-"));
+  t.after(() => fs.rmSync(repo, { recursive: true, force: true }));
+  const cfg = defaultConfig();
+  delete cfg.configVersion;
+  delete cfg.harnesses.antigravity;
+  saveConfig(repo, cfg);
+  const migrated = loadConfig(repo);
+  assert.equal(migrated.harnesses.antigravity.command, "agy");
+  assert.deepEqual(Object.keys(migrated.harnesses), [...Object.keys(cfg.harnesses), "antigravity"]);
+  assert.deepEqual(migrated.pipeline, cfg.pipeline);
+  assert.equal(loadConfig(repo, defaultDemoConfig()).harnesses.antigravity.command, process.execPath);
+  delete migrated.harnesses.antigravity;
+  saveConfig(repo, migrated);
+  assert.equal(loadConfig(repo).harnesses.antigravity, undefined);
+  cfg.harnesses.antigravity = { command: "my-agy", args: ["{{prompt}}"] };
+  saveConfig(repo, cfg);
+  assert.deepEqual(loadConfig(repo).harnesses.antigravity, cfg.harnesses.antigravity);
+});
+
+test("Antigravity review requires a successful final response even when the CLI exits zero", async (t) => {
+  const { repo, cfg } = makeRepo();
+  t.after(() => fs.rmSync(repo, { recursive: true, force: true }));
+  cfg.harnesses.antigravity = {
+    ...defaultConfig().harnesses.antigravity,
+    command: process.execPath,
+    args: ["-e", 'console.log(JSON.stringify({event:"result", result:{status:"ERROR",error:"model unavailable",response:"SCORE: 10/10"}}))'],
+  };
+  cfg.pipeline = [{ id: "review", type: "agent", harness: "antigravity", prompt: "Review", extract: { score: "SCORE: (\\d+)" } }];
+  const engine = new Engine(repo, () => cfg, new DemoHost());
+  const [run] = engine.enqueue([{ number: 1, title: "review" }], { autoApprove: true });
+  await waitFor(() => run.status === "failed");
+  assert.equal(run.steps[0].note, "model unavailable");
+  assert.equal(run.vars.score, undefined);
 });
 
 test("default score regex reads the ways agents write a score", () => {
