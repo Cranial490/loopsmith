@@ -134,6 +134,7 @@ export function PipelineEditor({ config, onSaved }: { config: Config; onSaved: (
                 <label>Untracked files to copy into each worktree<input placeholder=".env, .env.local" value={(draft.copyFiles ?? []).join(", ")} onChange={(e) => setDraft({ ...draft, copyFiles: e.target.value.split(",").map((x) => x.trim()).filter(Boolean) })} /></label>
               </div>
               <label className="check"><input type="checkbox" checked={draft.holdQueueOnProblem !== false} onChange={(e) => setDraft({ ...draft, holdQueueOnProblem: e.target.checked })} /> Hold the queue when a run fails or needs attention</label>
+              <label className="check"><input type="checkbox" checked={draft.keepAwake !== false} onChange={(e) => setDraft({ ...draft, keepAwake: e.target.checked })} /> Keep the Mac and its screen awake while an agent runs</label>
               <label className="check"><input type="checkbox" checked={draft.removeWorktreeWhenDone} onChange={(e) => setDraft({ ...draft, removeWorktreeWhenDone: e.target.checked })} /> Remove worktree when a run is done</label>
               <label>Handoff note instructions (added to the end of each agent prompt that writes a note; <code>{"{{handoffFile}}"}</code> is the file path)
                 <textarea rows={9} value={draft.handoffInstructions} onChange={(e) => setDraft({ ...draft, handoffInstructions: e.target.value })} spellCheck={false} /></label>

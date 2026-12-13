@@ -17,6 +17,8 @@ export function startProc(opts: {
   cwd: string;
   env?: Record<string, string>;
   timeoutMs?: number;
+  /** Keep the Mac and its display awake while the process runs. */
+  keepAwake?: boolean;
   onStdout: (chunk: string) => void;
   onStderr: (chunk: string) => void;
 }): RunningProc {
@@ -26,6 +28,11 @@ export function startProc(opts: {
     detached: true,
     stdio: ["ignore", "pipe", "pipe"],
   });
+  // Keep the Mac (and its display) awake while this agent runs; caffeinate exits on its own when the agent does.
+  // ponytail: macOS only; on Linux wrap with systemd-inhibit if runs get suspended there too.
+  if (opts.keepAwake && process.platform === "darwin" && child.pid) {
+    spawn("caffeinate", ["-dis", "-w", String(child.pid)], { stdio: "ignore" }).on("error", () => {}).unref();
+  }
   let stdout = "";
   let killed = false;
   const kill = () => {
