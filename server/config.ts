@@ -14,9 +14,10 @@ export interface HarnessConfig {
   sessionIdPattern?: string;
   /**
    * "claude-stream-json" reads the final result, cost and token usage from Claude's JSON event stream.
+   * "antigravity-stream-json" reads the final response, conversation id and usage from agy.
    * "codex-json" reads token usage from `codex exec --json` events. "text" only finds Codex's `tokens used` total.
    */
-  format?: "text" | "claude-stream-json" | "codex-json";
+  format?: "text" | "claude-stream-json" | "codex-json" | "antigravity-stream-json";
   env?: Record<string, string>;
   /** Args that pick the model when a stage sets one; they go just before {{prompt}}. Default: --model {{model}}. */
   modelArgs?: string[];
@@ -77,6 +78,7 @@ export interface ApprovalStage extends BaseStage {
 export type Stage = AgentStage | ShellStage | ApprovalStage;
 
 export interface Config {
+  configVersion?: number;
   baseBranch: string;
   /** Folder for worktrees. Relative paths are relative to the repo. */
   worktreeDir: string;
@@ -160,8 +162,11 @@ const CLAUDE_FLAGS = ["--dangerously-skip-permissions", "--output-format", "stre
 const CODEX_FLAGS = ["--json", "--dangerously-bypass-approvals-and-sandbox", "--output-last-message", "{{outputFile}}"];
 const OLD_CODEX_FLAGS = CODEX_FLAGS.slice(1); // before --json; old saved configs are upgraded
 
+const ANTIGRAVITY_ARGS = ["--dangerously-skip-permissions", "--output-format", "stream-json", "-p", "{{prompt}}"];
+
 export function defaultConfig(): Config {
   return {
+    configVersion: 2,
     baseBranch: "main",
     worktreeDir: "../.loopsmith-worktrees",
     branchPrefix: "loop/issue-",
@@ -192,6 +197,13 @@ export function defaultConfig(): Config {
         continueArgs: ["exec", ...CODEX_FLAGS, "resume", "--last", "{{prompt}}"],
         sessionIdPattern: '(?:session id:\\s*|"thread_id":\\s*")([0-9a-fA-F-]{8,})',
         format: "codex-json",
+      },
+      antigravity: {
+        label: "Google Antigravity CLI",
+        command: "agy",
+        args: [...ANTIGRAVITY_ARGS],
+        resumeArgs: ["--conversation", "{{sessionId}}", ...ANTIGRAVITY_ARGS],
+        format: "antigravity-stream-json",
       },
       pi: {
         label: "Pi",
@@ -229,15 +241,19 @@ export function configPath(repo: string) {
   return path.join(repo, "loopsmith.config.json");
 }
 
-export function loadConfig(repo: string): Config {
+export function loadConfig(repo: string, def = defaultConfig()): Config {
   const p = configPath(repo);
   if (!fs.existsSync(p)) {
-    const cfg = defaultConfig();
-    fs.writeFileSync(p, JSON.stringify(cfg, null, 2));
-    return cfg;
+    saveConfig(repo, def);
+    return def;
   }
-  const def = defaultConfig();
-  const cfg = { ...def, ...JSON.parse(fs.readFileSync(p, "utf8")) } as Config;
+  const saved = JSON.parse(fs.readFileSync(p, "utf8"));
+  const cfg: Config = { ...def, ...saved };
+  // Add the preset to pre-v2 configs once. Saving a later removal keeps it removed.
+  if ((saved.configVersion ?? 1) < 2) {
+    cfg.harnesses.antigravity ??= def.harnesses.antigravity;
+    cfg.configVersion = 2;
+  }
   // Older config files: give the built-in harnesses the exact-session settings.
   for (const [id, h] of Object.entries(cfg.harnesses ?? {})) {
     const d = def.harnesses[id];

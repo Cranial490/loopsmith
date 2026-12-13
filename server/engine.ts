@@ -723,9 +723,8 @@ export class Engine extends EventEmitter {
     this.log(run, step.index, `$ ${step.command}\n\n`);
     this.save(run);
 
-    const parser = format === "claude-stream-json" ? new StreamParser() : undefined;
     // Usage can be on either stream (Codex text prints its footer on stderr).
-    const usageOut = stage.type === "agent" ? parser ?? new StreamParser(format) : undefined;
+    const usageOut = stage.type === "agent" ? new StreamParser(format) : undefined;
     const usageErr = stage.type === "agent" ? new StreamParser(format) : undefined;
     const liveUsage = () => {
       const u = usageOut?.usage ?? usageErr?.usage;
@@ -748,7 +747,7 @@ export class Engine extends EventEmitter {
     usageOut?.flush();
     usageErr?.flush();
 
-    let output = parser?.result ?? res.stdout;
+    let output = usageOut?.result ?? res.stdout;
     if (outputFile && fs.existsSync(outputFile)) {
       const fileOut = fs.readFileSync(outputFile, "utf8");
       if (fileOut.trim()) output = fileOut;
@@ -758,10 +757,10 @@ export class Engine extends EventEmitter {
 
     step.exitCode = res.code;
     step.output = output;
-    step.costUsd = parser?.costUsd;
+    step.costUsd = usageOut?.costUsd;
     if (stage.type === "agent") {
       const found = sessionPattern ? raw.match(new RegExp(sessionPattern))?.[1] : undefined;
-      step.sessionId = found ?? sessionId;
+      step.sessionId = found ?? usageOut?.sessionId ?? sessionId;
       const u = usageOut?.usage ?? usageErr?.usage;
       step.usage = u;
       if (u && (usageOut?.cumulative || usageErr?.cumulative)) {
@@ -776,6 +775,11 @@ export class Engine extends EventEmitter {
     if (res.killed && run.status !== "running") { step.status = "stopped"; return "fail"; }
     if (res.killed) step.note = `timed out after ${stage.timeoutMinutes} min`;
     step.status = res.code === 0 ? "done" : "failed";
+    if (format === "antigravity-stream-json" && (usageOut?.resultError || (res.code === 0 && usageOut?.result === undefined))) {
+      step.note ??= usageOut?.resultError ?? "Antigravity exited without a final result";
+      step.status = "failed";
+      return "fail";
+    }
 
     if (stage.type === "agent") {
       const s = stage as AgentStage;
@@ -953,6 +957,7 @@ export function withModel(args: string[], modelArgs: string[]): string[] {
   const [flag, value] = modelArgs;
   const f = modelArgs.length === 2 ? args.indexOf(flag) : -1;
   if (f >= 0 && f + 1 < args.length) return args.map((a, j) => (j === f + 1 ? value : a));
-  const i = args.indexOf("{{prompt}}");
+  let i = args.indexOf("{{prompt}}");
+  if (i > 0 && ["-p", "--prompt", "--print"].includes(args[i - 1])) i--;
   return i < 0 ? [...args, ...modelArgs] : [...args.slice(0, i), ...modelArgs, ...args.slice(i)];
 }

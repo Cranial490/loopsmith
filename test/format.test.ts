@@ -15,6 +15,22 @@ import { defaultConfig } from "../server/config.ts";
 const kinds = (b: Block[]) => b.map((x) => x.kind);
 const j = (o: unknown) => JSON.stringify(o) + "\n";
 
+test("Antigravity joins streamed text and updates the tool with its result", () => {
+  const step = (step_index: number, step_type: string, fields: object) => j({
+    event: "step_update", step_update: { conversation_id: "abc", step_index, step_type, ...fields },
+  });
+  const log = j({ event: "init", conversation_id: "abc", init: {} }) +
+    step(1, "tool", { state: "ACTIVE", tool_name: "run_command", tool_info: { parameters: { CommandLine: "pwd" } } }) +
+    step(1, "tool", { state: "DONE", tool_info: { output: "/work" } }) +
+    step(2, "agent_response", { state: "ACTIVE", text_delta: "All " }) +
+    step(2, "agent_response", { state: "DONE", text_delta: "done" }) +
+    j({ event: "result", result: { status: "SUCCESS", response: "All done" } });
+  const blocks = formatLog([{ s: "out", t: log }]);
+  assert.deepEqual(kinds(blocks), ["system", "tool", "message", "done"]);
+  assert.ok(blocks[1].kind === "tool" && blocks[1].summary === "pwd" && blocks[1].result === "/work" && !blocks[1].running);
+  assert.deepEqual(blocks[2], { kind: "message", text: "All done" });
+});
+
 const claudeStream =
   j({ type: "system", subtype: "init", session_id: "abc-123", model: "claude-opus-5-5" }) +
   j({ type: "assistant", message: { content: [{ type: "text", text: "I'll **read** the file." }] } }) +

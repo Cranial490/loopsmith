@@ -14,10 +14,17 @@ export function parseCodexModels(json: string): string[] {
   return list.map((m) => m.slug).filter((s): s is string => typeof s === "string");
 }
 
-function codexModels(command: string): Promise<string[]> {
+function parseAntigravityModels(output: string): string[] {
+  return output.split(/\r?\n/).flatMap((line) => {
+    const match = /^([\w.-]+)(?:\t+| {2,})\S/.exec(line);
+    return match ? [match[1]] : [];
+  });
+}
+
+function cliModels(command: string, args: string[], parse: (output: string) => string[]): Promise<string[]> {
   return new Promise((resolve) => {
-    execFile(command, ["debug", "models"], { timeout: 15_000, maxBuffer: 16 << 20 }, (err, out) => {
-      try { resolve(err ? [] : parseCodexModels(out)); } catch { resolve([]); }
+    execFile(command, args, { timeout: 15_000, maxBuffer: 16 << 20 }, (err, out) => {
+      try { resolve(err ? [] : parse(out)); } catch { resolve([]); }
     });
   });
 }
@@ -41,7 +48,9 @@ export async function listModels(harnesses: Record<string, HarnessConfig>): Prom
   const out: Record<string, string[]> = {};
   for (const [id, h] of Object.entries(harnesses)) {
     const cli = h.command.split("/").pop();
-    const load = cli === "codex" ? () => codexModels(h.command) : cli === "claude" ? claudeModels : undefined;
+    const load = cli === "agy" ? () => cliModels(h.command, ["models"], parseAntigravityModels)
+      : cli === "codex" ? () => cliModels(h.command, ["debug", "models"], parseCodexModels)
+      : cli === "claude" ? claudeModels : undefined;
     if (!load) continue;
     if (!cache.has(h.command)) cache.set(h.command, load());
     out[id] = await cache.get(h.command)!;

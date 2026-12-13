@@ -1,6 +1,6 @@
 /**
  * Turns a raw step log (stdout/stderr/loopsmith chunks) into display blocks.
- * Understands Claude stream-json, Codex `exec` text and `--json` events; anything
+ * Understands Antigravity and Claude stream-json, Codex `exec` text and `--json` events; anything
  * else falls back to plain output. Display only: the pipeline never reads this.
  */
 export type Chunk = { s: "out" | "err" | "sys"; t: string };
@@ -32,7 +32,7 @@ export class LogFormatter {
   private codex = false;
   /** A finished command whose output may continue: an "exec" line in its output is only a new command if a command line follows. */
   private maybeExec: Extract<Block, { kind: "tool" }> | undefined;
-  /** Codex --json items by id, so start/update/completion share one block. */
+  /** Structured steps by id, so streamed updates share one block. */
   private items = new Map<string, Block>();
 
   push(c: Chunk) {
@@ -91,7 +91,7 @@ export class LogFormatter {
       let handled = false;
       try {
         const ev = JSON.parse(raw);
-        handled = !!ev && typeof ev.type === "string" && wellFormed(ev) && this.event(ev);
+        handled = !!ev && (typeof ev.event === "string" ? this.antigravityEvent(ev) : typeof ev.type === "string" && wellFormed(ev) && this.event(ev));
       } catch {}
       if (handled) return;
     }
@@ -184,6 +184,45 @@ export class LogFormatter {
     else if (h === "exec") this.add({ kind: "tool", name: "Shell", summary: "", detail: "", running: true });
     else if (h === "tokens") this.add({ kind: "done", title: "Finished" });
     else if (h === "user") this.add({ kind: "noise", title: "Prompt", lines: [] });
+  }
+
+  private antigravityEvent(ev: any): boolean {
+    if (ev.event === "init" && ev.init && str(ev.conversation_id)) {
+      this.add({ kind: "system", text: `Session ${ev.conversation_id}${ev.init.model ? ` · ${ev.init.model}` : ""}` });
+      return true;
+    }
+    if (ev.event === "result" && str(ev.result?.status) && optStr(ev.result.response) && optStr(ev.result.error)) {
+      const r = ev.result;
+      if (r.status === "SUCCESS") this.add({ kind: "done", title: "Finished", text: r.response });
+      else this.add({ kind: "error", title: r.error || r.status, detail: JSON.stringify(r) });
+      return true;
+    }
+    const s = ev.step_update;
+    if (ev.event !== "step_update" || !Number.isInteger(s?.step_index) || !str(s.conversation_id)) return false;
+    const key = `agy:${s.conversation_id}:${s.step_index}`;
+    const old = this.items.get(key);
+    if (s.step_type === "agent_response" && optStr(s.text_delta)) {
+      if (s.text_delta) {
+        if (old?.kind === "message") old.text += s.text_delta;
+        else this.items.set(key, this.add({ kind: "message", text: s.text_delta }));
+      }
+      return true;
+    }
+    if (s.step_type === "tool") {
+      const info = s.tool_info ?? {};
+      const tool = old?.kind === "tool" ? old : this.add<Extract<Block, { kind: "tool" }>>({ kind: "tool", name: "Tool", summary: "", detail: "" });
+      tool.name = String(s.tool_name ?? info.name ?? tool.name);
+      if (info.parameters) {
+        tool.detail = JSON.stringify(info.parameters, null, 2);
+        tool.summary = short(String(info.parameters.CommandLine ?? tool.detail));
+      }
+      tool.running = s.state === "ACTIVE";
+      if (info.output != null) tool.result = text(info.output);
+      if (info.error) { tool.error = true; tool.result = text(info.error.message ?? info.error); }
+      this.items.set(key, tool);
+      return true;
+    }
+    return s.step_type === "user_input" || s.step_type === "checkpoint";
   }
 
   /** Structured CLI events. Returns false for unknown events (shown as plain text). */

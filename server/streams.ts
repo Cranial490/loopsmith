@@ -60,6 +60,8 @@ export class StreamParser {
   private codexBanner = false;
   private tokensNext = false;
   result: string | undefined;
+  sessionId: string | undefined;
+  resultError: string | undefined;
   costUsd: number | undefined;
   usage: TokenUsage | undefined;
   /** The usage is a running total for the CLI session, which earlier steps may share. */
@@ -85,6 +87,23 @@ export class StreamParser {
     let ev: any;
     try { ev = JSON.parse(raw); } catch { return; }
     if (!ev || typeof ev !== "object") return;
+    if (this.format === "antigravity-stream-json") {
+      if (ev.event === "init" && typeof ev.conversation_id === "string") this.sessionId = ev.conversation_id;
+      if (ev.event !== "result" || !ev.result) return;
+      const r = ev.result;
+      if (typeof r.conversation_id === "string" && r.conversation_id) this.sessionId = r.conversation_id;
+      if (r.status === "SUCCESS" && typeof r.response === "string") this.result = r.response;
+      else {
+        this.resultError = typeof r.error === "string" && r.error ? r.error : `Antigravity ended with status ${r.status ?? "unknown"}`;
+        this.result = this.resultError;
+      }
+      if (r.usage) {
+        // agy reports uncached input and cache reads separately. Output already includes thinking.
+        this.usage = usage({ input: r.usage.input_tokens, cacheRead: r.usage.cache_read_tokens, output: r.usage.output_tokens });
+        this.cumulative = true;
+      }
+      return;
+    }
     if (this.format === "codex-json") {
       const u = ev.type === "turn.completed" ? codexUsage(ev.usage) : undefined;
       if (u) { this.usage = u; this.cumulative = true; }

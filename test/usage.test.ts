@@ -45,6 +45,20 @@ test("codex --json: input_tokens includes cached input, so cache is split out, n
   assert.equal(feed(new StreamParser("text"), j({ type: "turn.completed", usage: { input_tokens: 1, output_tokens: 1 } })).usage, undefined);
 });
 
+test("agy extracts the conversation, final answer and cumulative usage from chunked output", () => {
+  const p = new StreamParser("antigravity-stream-json");
+  feed(p, j({ event: "init", conversation_id: "abc", init: {} }));
+  assert.equal(p.sessionId, "abc");
+  feed(p, j({ event: "result", result: { conversation_id: "abc", status: "SUCCESS", response: "SCORE: 8/10",
+    usage: { input_tokens: 2260, output_tokens: 12, thinking_tokens: 10, cache_read_tokens: 11242, total_tokens: 2272 } } }));
+  assert.equal(p.result, "SCORE: 8/10");
+  assert.deepEqual(p.usage, { input: 2260, output: 12, cacheRead: 11242, total: 13514 });
+  assert.equal(p.cumulative, true);
+  const error = feed(new StreamParser("antigravity-stream-json"), j({ event: "result", result: { status: "ERROR", response: "", error: "Unknown model" } }));
+  assert.equal(error.result, "Unknown model");
+  assert.equal(error.resultError, "Unknown model");
+});
+
 test("codex text: the 'tokens used' footer is a total without a breakdown", () => {
   const p = feed(new StreamParser("text"), "OpenAI Codex v0.154.0\n--------\ncodex\nhi\ntokens used\n4,976\n");
   assert.equal(p.usage?.total, 4976);

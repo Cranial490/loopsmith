@@ -3,12 +3,12 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
-import { defaultConfig, saveConfig, configPath } from "./config.js";
+import { defaultConfig } from "./config.js";
 import { withNativeBlockers, ticketsOf, parseSubIssues, SPEC_LABEL, type GitHost, type Issue, type PullRequest } from "./github.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
-/** Make a throwaway git repo and a config whose harnesses are the fake agent. */
+/** Make the throwaway git repo for demo mode. */
 export function setupDemoRepo(): string {
   const repo = path.join(os.tmpdir(), "loopsmith-demo-repo");
   if (!fs.existsSync(path.join(repo, ".git"))) {
@@ -20,23 +20,24 @@ export function setupDemoRepo(): string {
     git("add", ".");
     git("-c", "user.email=demo@example.com", "-c", "user.name=demo", "commit", "-qm", "init");
   }
-  if (!fs.existsSync(configPath(repo))) {
-    const cfg = defaultConfig();
-    const fake = path.resolve(here, "../demo/fake-agent.mjs");
-    for (const h of Object.values(cfg.harnesses)) {
-      h.command = process.execPath;
-      h.args = [fake, "{{prompt}}"];
-      h.continueArgs = undefined;
-      h.resumeArgs = [fake, "--resume", "{{sessionId}}", "{{prompt}}"];
-      h.sessionIdPattern = "session id:\\s*(\\S+)";
-      h.format = "text";
-    }
-    cfg.harnesses.claude.env = { FAKE_ASK: "1" }; // the fake implementer asks one question
-    const merge = cfg.pipeline.find((s) => s.id === "merge");
-    if (merge?.type === "shell") merge.command = `echo "(demo) gh pr merge {{pr.number}} --squash --delete-branch" && sleep 1`;
-    saveConfig(repo, cfg);
-  }
   return repo;
+}
+
+export function defaultDemoConfig() {
+  const cfg = defaultConfig();
+  const fake = path.resolve(here, "../demo/fake-agent.mjs");
+  for (const h of Object.values(cfg.harnesses)) {
+    h.command = process.execPath;
+    h.args = [fake, "{{prompt}}"];
+    h.continueArgs = undefined;
+    h.resumeArgs = [fake, "--resume", "{{sessionId}}", "{{prompt}}"];
+    h.sessionIdPattern = "session id:\\s*(\\S+)";
+    h.format = "text";
+  }
+  cfg.harnesses.claude.env = { FAKE_ASK: "1" }; // the fake implementer asks one question
+  const merge = cfg.pipeline.find((s) => s.id === "merge");
+  if (merge?.type === "shell") merge.command = `echo "(demo) gh pr merge {{pr.number}} --squash --delete-branch" && sleep 1`;
+  return cfg;
 }
 
 export class DemoHost implements GitHost {

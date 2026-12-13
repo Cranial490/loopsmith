@@ -5,7 +5,7 @@ import express from "express";
 import { loadConfig, saveConfig, validateConfig, defaultConfig, type Config } from "./config.js";
 import { Engine } from "./engine.js";
 import { GhCli, type GitHost } from "./github.js";
-import { setupDemoRepo, DemoHost } from "./demo.js";
+import { setupDemoRepo, defaultDemoConfig, DemoHost } from "./demo.js";
 import { listModels } from "./models.js";
 
 const argv = process.argv.slice(2);
@@ -19,7 +19,8 @@ if (!fs.existsSync(path.join(repo, ".git"))) {
   process.exit(1);
 }
 
-let config: Config = loadConfig(repo);
+const defaults = demo ? defaultDemoConfig : defaultConfig;
+let config: Config = loadConfig(repo, defaults());
 const host: GitHost = demo ? new DemoHost() : new GhCli(repo);
 const engine = new Engine(repo, () => config, host);
 
@@ -67,7 +68,7 @@ app.put("/api/config", wrap((req) => {
   return config;
 }));
 app.get("/api/models", wrap(() => listModels(config.harnesses)));
-app.get("/api/config/default", wrap(() => defaultConfig()));
+app.get("/api/config/default", wrap(() => defaults()));
 
 // Server-sent events: live run updates and log lines.
 const clients = new Set<express.Response>();
