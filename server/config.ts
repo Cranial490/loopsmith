@@ -109,9 +109,9 @@ Issue body:
 
 Rules:
 - You are in a git worktree on branch "{{branch}}". Commit to this branch only.
+- Use the /ponytail:ponytail skill when you write the implementation.
 - Do not over-engineer. Keep it simple where you can.
-- When the implementation is complete, push the branch and raise a PR from "{{branch}}" into "{{baseBranch}}" that closes #{{issue.number}}.
-- Update the Linear ticket and move it to In Progress.
+- When the implementation is complete, push the branch and raise a PR (using /pr skill) from "{{branch}}" into "{{baseBranch}}" that closes #{{issue.number}}.
 - Use simple language and ASD STE100 style in the PR description and comments.
 - Write the assumptions you made in the PR description under "Assumptions".
 - At the end, output a short summary of what you implemented in simple language.`;
