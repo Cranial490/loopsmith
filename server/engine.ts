@@ -643,7 +643,7 @@ export class Engine extends EventEmitter {
     }
     if (cfg.setupCommand?.trim()) {
       log(`$ ${cfg.setupCommand}\n`);
-      const proc = startProc({ command: "bash", args: ["-lc", cfg.setupCommand], cwd: run.worktree, timeoutMs: 20 * 60_000, onStdout: (c) => this.log(run, step.index, c, "out"), onStderr: (c) => this.log(run, step.index, c, "err") });
+      const proc = startProc({ command: "bash", args: ["-lc", cfg.setupCommand], cwd: run.worktree, timeoutMs: 20 * 60_000, keepAwake: cfg.keepAwake !== false, onStdout: (c) => this.log(run, step.index, c, "out"), onStderr: (c) => this.log(run, step.index, c, "err") });
       this.procs.set(run.id, proc);
       const res = await proc.done;
       this.procs.delete(run.id);
@@ -766,6 +766,7 @@ export class Engine extends EventEmitter {
       cwd: run.worktree,
       env: { ...env, LOOPSMITH_RUN: run.id, LOOPSMITH_ISSUE: String(run.issue.number), LOOPSMITH_STAGE: stage.id, ...(handoffFile ? { LOOPSMITH_HANDOFF_FILE: handoffFile } : {}), ...(questionFile ? { LOOPSMITH_QUESTION_FILE: questionFile } : {}) },
       timeoutMs: stage.timeoutMinutes ? stage.timeoutMinutes * 60_000 : undefined,
+      keepAwake: cfg.keepAwake !== false,
       onStdout: (c) => { keep(c); usageOut?.push(c); this.log(run, step.index, c, "out"); liveUsage(); },
       onStderr: (c) => { keep(c); usageErr?.push(c); this.log(run, step.index, c, "err"); liveUsage(); },
     });

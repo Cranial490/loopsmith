@@ -91,6 +91,8 @@ export interface Config {
   copyFiles: string[];
   /** A failed / interrupted / needs-attention run keeps its slot, so later issues do not start on top of a broken one. */
   holdQueueOnProblem: boolean;
+  /** macOS: keep the Mac and its display awake while an agent or setup command runs. Default: true. */
+  keepAwake: boolean;
   retryDelaySeconds: number;
   /** Added to the end of every agent prompt that writes a handoff note. {{handoffFile}} is the file path. */
   handoffInstructions: string;
@@ -187,6 +189,7 @@ export function defaultConfig(): Config {
     setupCommand: "",
     copyFiles: [".env"],
     holdQueueOnProblem: true,
+    keepAwake: true,
     retryDelaySeconds: 30,
     handoffInstructions: HANDOFF_INSTRUCTIONS,
     questionInstructions: QUESTION_INSTRUCTIONS,
