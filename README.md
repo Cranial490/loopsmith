@@ -49,7 +49,7 @@ You can turn writing or reading off for each stage in the Pipeline tab, and chan
 
 ## Prompt variables
 
-`{{handoff}} {{issue.number}} {{issue.title}} {{issue.body}} {{branch}} {{baseBranch}} {{pr.number}} {{pr.url}} {{iteration}} {{vars.score}} {{stages.<id>.output}}`
+`{{handoff}} {{issue.number}} {{issue.title}} {{issue.body}} {{branch}} {{baseBranch}} {{repo}} {{pr.number}} {{pr.url}} {{iteration}} {{vars.score}} {{stages.<id>.output}}`
 
 The PR is found on its own (`gh pr list --head <branch>`) after each stage. The implement prompt tells the agent which branch to use.
 

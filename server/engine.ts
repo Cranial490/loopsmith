@@ -879,6 +879,7 @@ export class Engine extends EventEmitter {
       branch: run.branch,
       baseBranch: run.baseBranch ?? cfg.baseBranch,
       worktree: run.worktree,
+      repo: this.repo,
       vars: run.vars,
       feedback: run.feedback ?? "",
       handoff: formatHandoffs(run.handoffs, cfg.handoffMaxChars ?? 12000),
