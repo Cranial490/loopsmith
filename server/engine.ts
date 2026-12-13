@@ -188,6 +188,26 @@ export class Engine extends EventEmitter {
   }
 
   // ---------- public actions ----------
+  /** Queue issues you picked. They are claimed on GitHub first (status Todo), so no other loopsmith picks them too. All or nothing. */
+  async pick(issues: Issue[], options: Run["options"]): Promise<Run[]> {
+    await this.claim(issues.map((i) => i.number).filter((n) => this.canImplement(n)));
+    return this.enqueue(issues, options);
+  }
+
+  /** Claim issues on GitHub. If one is taken, the others claimed here are given back and nothing is queued. */
+  private async claim(numbers: number[]) {
+    const res = await Promise.allSettled(numbers.map((n) => this.host.claim(n)));
+    const failed = res.flatMap((r) => r.status === "rejected" ? [String(r.reason?.message ?? r.reason)] : []);
+    if (!failed.length) return;
+    await Promise.all(numbers.filter((_, k) => res[k].status === "fulfilled").map((n) => this.host.release(n).catch(() => {})));
+    throw new Error(`${failed.join("\n")}\nNothing was queued.`);
+  }
+
+  /** Give the issue back on GitHub (status Backlog), so others can pick it. */
+  private release(run: Run) {
+    this.host.release(run.issue.number).catch((e) => console.error(`loopsmith: could not set #${run.issue.number} back to Backlog: ${e?.message ?? e}`));
+  }
+
   enqueue(issues: Issue[], options: Run["options"], spec?: Pick<Run, "spec" | "baseBranch">): Run[] {
     const cfg = this.getConfig();
     const created: Run[] = [];
@@ -235,6 +255,7 @@ export class Engine extends EventEmitter {
     step.endedAt = new Date().toISOString();
     step.note = "rejected by you";
     run.status = "stopped";
+    this.release(run);
     this.save(run);
     this.pump();
   }
@@ -282,6 +303,7 @@ export class Engine extends EventEmitter {
 
   stop(id: string) {
     const run = this.must(id);
+    if (!["stopped", "done"].includes(run.status)) this.release(run);
     run.status = "stopped";
     const last = run.steps.at(-1);
     if (last?.status === "waiting") { last.status = "stopped"; last.endedAt = new Date().toISOString(); }
@@ -290,10 +312,14 @@ export class Engine extends EventEmitter {
     this.pump();
   }
 
-  /** Start again at the current stage, or at `fromStage`. */
-  resume(id: string, opts: { resetLimits?: boolean; fromStage?: string } = {}) {
+  /** Start again at the current stage, or at `fromStage`. A stopped run gave its issue back, so it claims it again first. */
+  async resume(id: string, opts: { resetLimits?: boolean; fromStage?: string } = {}) {
     const run = this.must(id);
     if (["running", "queued"].includes(run.status)) return;
+    if (run.status === "stopped") {
+      await this.claim([run.issue.number]);
+      if (["running", "queued"].includes(run.status)) return; // resumed twice
+    }
     if (opts.fromStage) { this.stage(run, opts.fromStage); run.currentStageId = opts.fromStage; }
     if (opts.resetLimits || opts.fromStage) run.limitOffset = run.steps.length;
     const last = run.steps.at(-1);
@@ -304,6 +330,7 @@ export class Engine extends EventEmitter {
   remove(id: string) {
     const run = this.must(id);
     if (this.active.has(id)) throw new Error("Stop the run first");
+    if (!["stopped", "done"].includes(run.status) && this.latestRun(run.issue.number) === run) this.release(run);
     this.runs.delete(id);
     fs.rmSync(path.join(this.dataDir, "runs", `${id}.json`), { force: true });
     fs.rmSync(path.join(this.dataDir, "logs", id), { recursive: true, force: true });
@@ -408,6 +435,7 @@ export class Engine extends EventEmitter {
     const [, tickets, blockers] = data;
     const base = specBranch(n);
     if (graph.todo.length) await ensureBranch(this.repo, base, this.getConfig().baseBranch);
+    await this.claim(graph.todo);
     // Only now, with the graph checked, does the scheduler take on GitHub's state. A graph read or a refusal changes nothing.
     // No await from here to `enqueue`, so the scheduler sees closed issues and new links together.
     const before = [...this.closed].sort().join();

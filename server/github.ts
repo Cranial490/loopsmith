@@ -1,6 +1,12 @@
 import { exec } from "./proc.js";
 
-export interface Issue { number: number; title: string; body?: string; url?: string; labels?: string[]; blockedBy?: number[]; state?: "open" | "closed" }
+export interface Issue {
+  number: number; title: string; body?: string; url?: string; labels?: string[]; blockedBy?: number[]; state?: "open" | "closed";
+  /** GitHub's issue status (Backlog, Todo, In progress, ...), if it has one. */
+  status?: string;
+  /** Someone picked it: its status is past Backlog. No other loopsmith may pick it. */
+  taken?: boolean;
+}
 export interface PullRequest { number: number; url: string; state?: string }
 
 export interface GitHost {
@@ -12,6 +18,29 @@ export interface GitHost {
   listTickets(spec: number): Promise<Issue[]>;
   findPr(branch: string): Promise<PullRequest | undefined>;
   createPr(pr: { head: string; base: string; title: string; body: string }): Promise<PullRequest>;
+  /** Mark issue `n` as picked: status Backlog (or none) → Todo. Throws if it is taken already. A closed issue, or a repo without issue statuses, is left alone. */
+  claim(n: number): Promise<void>;
+  /** Give issue `n` back: status Todo → Backlog. Any other status is left alone. */
+  release(n: number): Promise<void>;
+}
+
+/** The error for an issue someone else picked. */
+export const takenError = (n: number, status: string) => new Error(`#${n} is already taken on GitHub (status: ${status}). Set it back to Backlog to pick it here.`);
+
+interface Status { id?: string; name: string; category: { key: string; state: string } }
+/** Past Backlog and still open. No status, or one in the Backlog category, is free. */
+const isTaken = (s?: Status | null) => !!s && s.category.state === "OPEN" && s.category.key !== "backlog";
+
+interface GqlIssue { id: string; state: "OPEN" | "CLOSED"; status: Status | null }
+/**
+ * The status id that claims issue `n` (Todo), or none when there is nothing to claim. Throws if someone took it.
+ * A closed issue is left alone: setting a status reopens it. A repo without issue statuses has no Todo.
+ */
+export function claimTarget(n: number, issue: GqlIssue, statuses: Status[]): string | undefined {
+  const todo = statuses.find((s) => s.category.key === "planned");
+  if (!todo || issue.state !== "OPEN") return undefined;
+  if (isTaken(issue.status)) throw takenError(n, issue.status!.name);
+  return todo.id;
 }
 
 /** Talks to GitHub through the `gh` CLI, so it uses your existing gh login. */
@@ -19,8 +48,46 @@ export class GhCli implements GitHost {
   constructor(private repo: string) {}
 
   async listIssues(): Promise<Issue[]> {
-    const out = await exec("gh", ["issue", "list", "--state", "open", "--limit", "200", "--json", "number,title,body,url,labels"], this.repo);
-    return this.withBlockers(JSON.parse(out).map(fromGh));
+    const [out, statuses] = await Promise.all([
+      exec("gh", ["issue", "list", "--state", "open", "--limit", "200", "--json", "number,title,body,url,labels"], this.repo),
+      this.openStatuses().catch(() => new Map<number, Status>()), // only shown here; claim reads GitHub again and decides
+    ]);
+    return this.withBlockers(JSON.parse(out).map(fromGh).map((i: Issue) => {
+      const s = statuses.get(i.number);
+      return s ? { ...i, status: s.name, taken: isTaken(s) } : i;
+    }));
+  }
+
+  /** The status of every open issue. `gh issue list` cannot print it. */
+  private async openStatuses(): Promise<Map<number, Status>> {
+    const q = "query($owner:String!,$repo:String!,$endCursor:String){ repository(owner:$owner,name:$repo){ issues(states:OPEN,first:100,after:$endCursor){ nodes{ number status{ name category{ key state } } } pageInfo{ hasNextPage endCursor } } } }";
+    const out = await exec("gh", ["api", "graphql", "--paginate", "-F", "owner={owner}", "-F", "repo={repo}", "-f", `query=${q}`, "--jq", ".data.repository.issues.nodes[]"], this.repo);
+    return new Map(out.split("\n").filter(Boolean).map((l) => JSON.parse(l)).filter((n) => n.status).map((n) => [n.number, n.status]));
+  }
+
+  async claim(n: number) {
+    const { issue, statuses } = await this.statusOf(n);
+    const todo = claimTarget(n, issue, statuses);
+    // ponytail: read, then set. Two loopsmiths claiming the same issue in the same second can both win: GitHub has no compare-and-set for status.
+    if (todo) await this.setStatus(issue.id, todo);
+  }
+
+  async release(n: number) {
+    const { issue, statuses } = await this.statusOf(n);
+    const backlog = statuses.find((s) => s.category.key === "backlog");
+    if (backlog && issue.state === "OPEN" && issue.status?.category.key === "planned") await this.setStatus(issue.id, backlog.id!);
+  }
+
+  /** Issue `n`'s node id and status, and the statuses this repo offers. */
+  private async statusOf(n: number): Promise<{ issue: GqlIssue; statuses: Status[] }> {
+    const q = "query($owner:String!,$repo:String!,$n:Int!){ repository(owner:$owner,name:$repo){ planningStatuses(first:50){ nodes{ id name category{ key state } } } issue(number:$n){ id state status{ name category{ key state } } } } }";
+    const { repository: r } = JSON.parse(await exec("gh", ["api", "graphql", "-F", "owner={owner}", "-F", "repo={repo}", "-F", `n=${n}`, "-f", `query=${q}`], this.repo)).data;
+    return { issue: r.issue, statuses: r.planningStatuses?.nodes ?? [] };
+  }
+
+  private setStatus(issueId: string, statusId: string) {
+    const q = "mutation($i:ID!,$s:ID!){ setIssueStatus(input:{issueId:$i,statusId:$s}){ clientMutationId } }";
+    return exec("gh", ["api", "graphql", "-f", `i=${issueId}`, "-f", `s=${statusId}`, "-f", `query=${q}`], this.repo);
   }
 
   async listSpecs(): Promise<Issue[]> {

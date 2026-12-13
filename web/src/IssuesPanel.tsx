@@ -12,6 +12,8 @@ export function IssuesPanel({ runs, onStarted }: { runs: Run[]; onStarted: (r: R
   useEffect(load, []);
 
   const active = new Map(runs.filter((r) => !["done", "stopped"].includes(r.status)).map((r) => [r.issue.number, r]));
+  // Taken on GitHub by someone else: its status is past Backlog and no run of ours (stopped ones gave it back) holds it.
+  const takenByOther = (i: Issue) => !!i.taken && !runs.some((r) => r.issue.number === i.number && r.status !== "stopped");
   const open = new Set((issues ?? []).map((i) => i.number));
   // Blockers that are still open, not selected, and not in the loop: the issue would start without them.
   const openBlockers = (i: Issue) => (i.blockedBy ?? []).filter((n) => open.has(n));
@@ -22,9 +24,11 @@ export function IssuesPanel({ runs, onStarted }: { runs: Run[]; onStarted: (r: R
   const start = async () => {
     // The server sorts them: issue-number order, blockers first.
     const chosen = (issues ?? []).filter((i) => picked.has(i.number));
-    const r = await api.start(chosen, autoApprove);
-    setPicked(new Set());
-    onStarted(r);
+    try {
+      const r = await api.start(chosen, autoApprove);
+      setPicked(new Set());
+      onStarted(r);
+    } catch (e: any) { setErr(e.message); api.issues().then(setIssues).catch(() => {}); } // show who took what
   };
 
   return (
@@ -39,12 +43,13 @@ export function IssuesPanel({ runs, onStarted }: { runs: Run[]; onStarted: (r: R
         {!issues && !err && <div className="muted pad">Loading issues…</div>}
         {shown.map((i) => {
           const run = active.get(i.number);
+          const taken = takenByOther(i);
           return (
-            <label key={i.number} className={`issue ${run ? "busy" : ""} ${picked.has(i.number) ? "picked" : ""}`}>
-              <input type="checkbox" disabled={!!run} checked={picked.has(i.number)} onChange={() => toggle(i.number)} />
+            <label key={i.number} className={`issue ${run || taken ? "busy" : ""} ${picked.has(i.number) ? "picked" : ""}`}>
+              <input type="checkbox" disabled={!!run || taken} checked={picked.has(i.number)} onChange={() => toggle(i.number)} />
               <span className="num">#{i.number}</span>
               <span className="title">{i.title}
-                <span className="labels">{(i.labels ?? []).map((l) => <span key={l} className="label">{l}</span>)}{openBlockers(i).map((n) => <span key={n} className="label blocked" title={`Blocked by #${n}`}>after #{n}</span>)}{run && <span className="label live">in loop</span>}</span>
+                <span className="labels">{(i.labels ?? []).map((l) => <span key={l} className="label">{l}</span>)}{openBlockers(i).map((n) => <span key={n} className="label blocked" title={`Blocked by #${n}`}>after #{n}</span>)}{run && <span className="label live">in loop</span>}{taken && <span className="label blocked" title="Someone picked this issue on GitHub. Set its status back to Backlog to pick it here.">{i.status}</span>}</span>
               </span>
             </label>
           );
