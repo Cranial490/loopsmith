@@ -14,13 +14,13 @@ const renamed = (oldId: string, newId: string) => {
 
 test("rename implement updates continueFrom", () => {
   const { p, ids } = renamed("implement", "build");
-  assert.deepEqual(ids, ["build", "review", "fix", "approve", "merge"]);
+  assert.deepEqual(ids, ["build", "review", "fix", "explain", "approve", "merge"]);
   assert.deepEqual((p.fix as AgentStage).continueFrom, ["build", "fix"]);
 });
 
 test("rename fix updates goto, continueFrom and sendBackTo", () => {
   const { p } = renamed("fix", "repair");
-  assert.deepEqual(p.review.next.map((t: any) => t.goto), ["approve", "repair"]);
+  assert.deepEqual(p.review.next.map((t: any) => t.goto), ["explain", "repair"]);
   assert.deepEqual((p.repair as AgentStage).continueFrom, ["implement", "repair"]);
   assert.equal((p.approve as ApprovalStage).sendBackTo, "repair");
 });

@@ -114,7 +114,8 @@ test("implement → review loop → approval → merge", async () => {
   const engine = new Engine(repo, () => cfg, new DemoHost());
   const [run] = engine.enqueue([{ number: 2, title: "t" }], { autoApprove: false });
   await waitFor(() => run.status === "waiting_approval");
-  assert.deepEqual(run.steps.map((s) => s.stageId), ["implement", "review", "fix", "review", "fix", "review", "approve"]);
+  assert.deepEqual(run.steps.map((s) => s.stageId), ["implement", "review", "fix", "review", "fix", "review", "explain", "approve"]);
+  assert.match(run.steps[6].prompt!, new RegExp(`${repo}/\\.\\./explainer/<short-name>-pr-102/index\\.html`));
   assert.deepEqual(run.steps.filter((s) => s.stageId === "review").map((s) => s.vars?.score), [5, 7, 9]);
   assert.equal(run.pr?.number, 102);
   assert.match(run.steps[2].prompt!, /gave it 5\/10/);
@@ -128,9 +129,9 @@ test("implement → review loop → approval → merge", async () => {
 
   // Send back with notes: the fixer gets them, then review and approval run again.
   engine.sendBack(run.id, "Rename parseOrder to readOrder.");
-  await waitFor(() => run.status === "waiting_approval" && run.steps.length === 10);
-  assert.deepEqual(run.steps.slice(7).map((s) => s.stageId), ["fix", "review", "approve"]);
-  assert.match(run.steps[7].prompt!, /You \(the human reviewer\)[\s\S]*Rename parseOrder to readOrder\./);
+  await waitFor(() => run.status === "waiting_approval" && run.steps.length === 12);
+  assert.deepEqual(run.steps.slice(8).map((s) => s.stageId), ["fix", "review", "explain", "approve"]);
+  assert.match(run.steps[8].prompt!, /You \(the human reviewer\)[\s\S]*Rename parseOrder to readOrder\./);
 
   engine.approve(run.id);
   await waitFor(() => run.status === "done");

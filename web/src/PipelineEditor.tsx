@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { api, type Config, type Stage, type HarnessConfig } from "./api";
 import { renameStage } from "../../server/template.js";
 
-const VARS = ["handoff", "issue.number", "issue.title", "issue.body", "branch", "baseBranch", "pr.number", "pr.url", "iteration", "vars.<name>", "stages.<id>.output"];
+const VARS = ["handoff", "issue.number", "issue.title", "issue.body", "branch", "baseBranch", "repo", "pr.number", "pr.url", "iteration", "vars.<name>", "stages.<id>.output"];
 
 export function PipelineEditor({ config, onSaved }: { config: Config; onSaved: (c: Config) => void }) {
   const [draft, setDraft] = useState<Config>(() => structuredClone(config));

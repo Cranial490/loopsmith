@@ -136,6 +136,18 @@ const FIX_PROMPT = `A reviewer looked at PR #{{pr.number}} and gave it {{vars.sc
 Fix all the major issues. Fix minor issues when the fix is small and safe. Keep it simple. Do not over-engineer.
 Commit and push to branch "{{branch}}" (the same PR). Then output a short summary of what you changed.`;
 
+const EXPLAIN_PROMPT = `Build one self-contained HTML document that explains PR #{{pr.number}} (branch "{{branch}}", issue #{{issue.number}} "{{issue.title}}").
+
+Use a top-down approach:
+1. Start with a visual that shows, at an abstract level, how this work fits into the current system.
+2. Then go into the details: what we implement and how.
+3. End with what the finished work will look like.
+Use interactive diagrams where possible.
+
+Save the document outside the repository, at {{repo}}/../explainer/<short-name>-pr-{{pr.number}}/index.html. Make the folder if it does not exist. If a folder for this PR is already there from an earlier round, update that document.
+Do not change the code. Do not commit or push. This document is not for the repository.
+Use simple language and ASD STE100 style. At the end, output the full path of the document and a one-line summary.`;
+
 const HANDOFF_INSTRUCTIONS = `---
 HANDOFF NOTE (required)
 Another agent continues after you. It cannot see your conversation. Before you finish, write a short handoff note (max 300 words) to this file:
@@ -223,7 +235,7 @@ export function defaultConfig(): Config {
         prompt: REVIEW_PROMPT,
         extract: { score: SCORE_RE },
         next: [
-          { when: "score >= 8", goto: "approve" },
+          { when: "score >= 8", goto: "explain" },
           { goto: "fix" },
         ],
         maxRuns: 5,
@@ -231,7 +243,8 @@ export function defaultConfig(): Config {
         timeoutMinutes: 30,
       },
       { id: "fix", name: "Fix review issues", type: "agent", harness: "claude", prompt: FIX_PROMPT, continueSession: true, continueFrom: ["implement", "fix"], next: [{ goto: "review" }], maxRuns: 4, timeoutMinutes: 60 },
-      { id: "approve", name: "Human approval", type: "approval", message: "Review score reached the target. Check the PR (e.g. with /stage-chapters), then approve the merge.", sendBackTo: "fix" },
+      { id: "explain", name: "Explain PR", type: "agent", harness: "claude", prompt: EXPLAIN_PROMPT, timeoutMinutes: 30 },
+      { id: "approve", name: "Human approval", type: "approval", message: "Review score reached the target. Check the PR and its explainer page (path in the Explain PR output), then approve the merge.", sendBackTo: "fix" },
       { id: "merge", name: "Merge PR", type: "shell", command: "gh pr merge {{pr.number}} --squash && (git push origin --delete {{branch}} 2>/dev/null || true)" },
     ],
   };
