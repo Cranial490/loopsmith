@@ -4,7 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
 import { defaultConfig } from "./config.js";
-import { withNativeBlockers, ticketsOf, parseSubIssues, SPEC_LABEL, type GitHost, type Issue, type PullRequest } from "./github.js";
+import { withNativeBlockers, ticketsOf, parseSubIssues, takenError, SPEC_LABEL, type GitHost, type Issue, type PullRequest } from "./github.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -66,7 +66,20 @@ export class DemoHost implements GitHost {
     );
   }
 
-  private withBlockers(issues: Issue[]) { return Promise.all(issues.map((i) => withNativeBlockers({ state: "open", ...i }, async (n) => JSON.stringify(this.dependencies[n] ?? [])))); }
+  /** GitHub issue statuses by number. None = Backlog. */
+  statuses: Record<number, string> = {};
+  async claim(n: number) {
+    if (this.issues.find((i) => i.number === n)?.state === "closed") return;
+    const s = this.statuses[n] ?? "Backlog";
+    if (s !== "Backlog") throw takenError(n, s);
+    this.statuses[n] = "Todo";
+  }
+  async release(n: number) { if (this.statuses[n] === "Todo") this.statuses[n] = "Backlog"; }
+
+  private withBlockers(issues: Issue[]) {
+    const status = (n: number) => this.statuses[n] ? { status: this.statuses[n], taken: this.statuses[n] !== "Backlog" } : {};
+    return Promise.all(issues.map((i) => withNativeBlockers({ state: "open", ...i, ...status(i.number) }, async (n) => JSON.stringify(this.dependencies[n] ?? []))));
+  }
   private open() { return this.issues.filter((i) => i.state !== "closed"); }
 
   async listIssues() { return this.withBlockers(this.open()); }

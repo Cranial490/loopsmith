@@ -7,7 +7,7 @@ import { execFileSync } from "node:child_process";
 import { defaultConfig, loadConfig, saveConfig, validateConfig } from "../server/config.ts";
 import { Engine, withModel, type Run } from "../server/engine.ts";
 import { defaultDemoConfig, DemoHost } from "../server/demo.ts";
-import { parseBlockers } from "../server/github.ts";
+import { claimTarget, parseBlockers } from "../server/github.ts";
 import { parseCodexModels } from "../server/models.ts";
 import { evalCondition, extractVars, render } from "../server/template.ts";
 
@@ -847,4 +847,53 @@ test("implement a spec: tickets start from and merge into the spec branch, then 
   assert.deepEqual(await engine.implementSpec(10), []); // pressing again opens no second PR
   assert.equal(Object.keys(host.prs).length, 1);
   engine.shutdown();
+});
+
+test("a picked issue is claimed on GitHub, so another loopsmith cannot pick it", async () => {
+  const github = new DemoHost(); // one GitHub, two people each running loopsmith
+  const a = makeRepo(), b = makeRepo();
+  a.cfg.pipeline = b.cfg.pipeline = [{ id: "s", type: "shell", command: "sleep 5" }];
+  const mine = new Engine(a.repo, () => a.cfg, github);
+  const theirs = new Engine(b.repo, () => b.cfg, github);
+  const issue = (n: number) => github.issues.find((i) => i.number === n)!;
+
+  const [run] = await mine.pick([issue(1)], { autoApprove: true });
+  assert.equal(github.statuses[1], "Todo");
+  assert.equal((await github.listIssues()).find((i) => i.number === 1)!.taken, true);
+
+  // All or nothing: #2 is free, but #1 is taken, so neither is queued and #2 stays in Backlog.
+  await assert.rejects(theirs.pick([issue(1), issue(2)], { autoApprove: true }), /#1 is already taken on GitHub \(status: Todo\)/);
+  assert.equal(theirs.runs.size, 0);
+  assert.equal(github.statuses[2], "Backlog");
+
+  // Picking it again in my own loopsmith is fine: the claim is mine.
+  assert.deepEqual(await mine.pick([issue(1)], { autoApprove: true }), []);
+
+  // Stopping gives it back, so they can pick it. Then my resume is refused.
+  mine.stop(run.id);
+  await waitFor(() => github.statuses[1] === "Backlog");
+  const [theirRun] = await theirs.pick([issue(1)], { autoApprove: true });
+  await assert.rejects(mine.resume(run.id), /#1 is already taken/);
+  assert.equal(run.status, "stopped");
+
+  // A status a person set by hand (In progress) is never moved back by a release.
+  github.statuses[3] = "In progress";
+  await github.release(3);
+  assert.equal(github.statuses[3], "In progress");
+  theirs.stop(theirRun.id);
+  mine.shutdown(); theirs.shutdown();
+});
+
+test("claim target: only an open issue in Backlog (or with no status) is claimed", () => {
+  // The shapes GitHub's GraphQL API returns.
+  const cat = (key: string, state = "OPEN") => ({ key, state });
+  const statuses = [{ id: "B", name: "Backlog", category: cat("backlog") }, { id: "T", name: "Todo", category: cat("planned") }, { id: "D", name: "Done", category: cat("completed", "CLOSED") }];
+  const issue = (state: "OPEN" | "CLOSED", status: any) => ({ id: "I", state, status });
+  assert.equal(claimTarget(1, issue("OPEN", null), statuses), "T");
+  assert.equal(claimTarget(1, issue("OPEN", statuses[0]), statuses), "T");
+  assert.throws(() => claimTarget(1, issue("OPEN", statuses[1]), statuses), /#1 is already taken on GitHub \(status: Todo\)/);
+  // A closed issue often has no status at all. Setting one would reopen it.
+  assert.equal(claimTarget(1, issue("CLOSED", null), statuses), undefined);
+  assert.equal(claimTarget(1, issue("CLOSED", statuses[2]), statuses), undefined);
+  assert.equal(claimTarget(1, issue("OPEN", null), []), undefined); // repo without issue statuses
 });
