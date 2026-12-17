@@ -280,6 +280,7 @@ function HarnessesForm({ harnesses, onChange }: { harnesses: Record<string, Harn
                 <option value="claude-stream-json">claude-stream-json</option>
                 <option value="antigravity-stream-json">antigravity-stream-json</option>
                 <option value="codex-json">codex-json</option>
+                <option value="pi-json">pi-json</option>
               </select>
             </label>
             <div className="row end"><button className="ghost small danger" onClick={() => { const n = { ...harnesses }; delete n[k]; onChange(n); }}>Remove harness</button></div>

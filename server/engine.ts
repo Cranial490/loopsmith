@@ -804,7 +804,7 @@ export class Engine extends EventEmitter {
     if (res.killed && run.status !== "running") { step.status = "stopped"; return "fail"; }
     if (res.killed) step.note = `timed out after ${stage.timeoutMinutes} min`;
     step.status = res.code === 0 ? "done" : "failed";
-    if (format === "antigravity-stream-json" && (usageOut?.resultError || (res.code === 0 && usageOut?.result === undefined))) {
+    if (usageOut?.resultError || (format === "antigravity-stream-json" && res.code === 0 && usageOut?.result === undefined)) {
       step.note ??= usageOut?.resultError ?? "Antigravity exited without a final result";
       step.status = "failed";
       return "fail";

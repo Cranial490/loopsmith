@@ -16,8 +16,9 @@ export interface HarnessConfig {
    * "claude-stream-json" reads the final result, cost and token usage from Claude's JSON event stream.
    * "antigravity-stream-json" reads the final response, conversation id and usage from agy.
    * "codex-json" reads token usage from `codex exec --json` events. "text" only finds Codex's `tokens used` total.
+   * "pi-json" reads the final answer, session id, cost and usage from `pi --mode json` events.
    */
-  format?: "text" | "claude-stream-json" | "codex-json" | "antigravity-stream-json";
+  format?: "text" | "claude-stream-json" | "codex-json" | "antigravity-stream-json" | "pi-json";
   env?: Record<string, string>;
   /** Args that pick the model when a stage sets one; they go just before {{prompt}}. Default: --model {{model}}. */
   modelArgs?: string[];
@@ -176,6 +177,8 @@ const CLAUDE_FLAGS = ["--dangerously-skip-permissions", "--output-format", "stre
 const CODEX_FLAGS = ["--json", "--dangerously-bypass-approvals-and-sandbox", "--output-last-message", "{{outputFile}}"];
 const OLD_CODEX_FLAGS = CODEX_FLAGS.slice(1); // before --json; old saved configs are upgraded
 
+const PI_JSON = ["--mode", "json"];
+
 const ANTIGRAVITY_ARGS = ["--dangerously-skip-permissions", "--output-format", "stream-json", "-p", "{{prompt}}"];
 
 export function defaultConfig(): Config {
@@ -223,9 +226,10 @@ export function defaultConfig(): Config {
       pi: {
         label: "Pi",
         command: "pi",
-        args: ["-p", "--session-id", "{{newSessionId}}", "{{prompt}}"],
-        resumeArgs: ["-p", "--session", "{{sessionId}}", "{{prompt}}"],
-        continueArgs: ["-c", "-p", "{{prompt}}"],
+        args: ["-p", ...PI_JSON, "--session-id", "{{newSessionId}}", "{{prompt}}"],
+        resumeArgs: ["-p", ...PI_JSON, "--session", "{{sessionId}}", "{{prompt}}"],
+        continueArgs: ["-c", "-p", ...PI_JSON, "{{prompt}}"],
+        format: "pi-json",
       },
     },
     pipeline: [
@@ -281,6 +285,13 @@ export function loadConfig(repo: string, def = defaultConfig()): Config {
       && JSON.stringify(h.resumeArgs) === JSON.stringify(["exec", ...OLD_CODEX_FLAGS, "resume", "{{sessionId}}", "{{prompt}}"])) {
       Object.assign(h, { args: d.args, resumeArgs: d.resumeArgs, continueArgs: d.continueArgs, sessionIdPattern: d.sessionIdPattern, format: d.format });
     }
+  }
+  // The Pi defaults from before --mode json (the log stayed empty until the final answer).
+  const pi = cfg.harnesses?.pi, dpi = def.harnesses.pi;
+  if (pi && dpi && pi.command === dpi.command && (pi.format ?? "text") === "text"
+    && JSON.stringify(pi.args) === JSON.stringify(["-p", "--session-id", "{{newSessionId}}", "{{prompt}}"])
+    && JSON.stringify(pi.resumeArgs) === JSON.stringify(["-p", "--session", "{{sessionId}}", "{{prompt}}"])) {
+    Object.assign(pi, { args: dpi.args, resumeArgs: dpi.resumeArgs, continueArgs: dpi.continueArgs, format: dpi.format });
   }
   // The old default score regex needed exactly "SCORE:"; upgrade it where it was never changed.
   for (const st of cfg.pipeline ?? []) {

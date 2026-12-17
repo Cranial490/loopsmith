@@ -51,6 +51,8 @@ export function usageSince(now: TokenUsage, before: TokenUsage): TokenUsage | un
  *   resumes a session). Before it arrives, `assistant` events give a live estimate: each message's usage,
  *   counted once per message id (one message repeats per content block).
  * - "codex-json": `turn.completed.usage` is the running total of the whole Codex session (`cumulative`).
+ * - "pi-json": `pi --mode json`. Every assistant `message_end` is one model call of this process; its
+ *   usage and cost are added up. The last assistant text is the result.
  * - "text": only Codex's `tokens used` footer (after the Codex banner): one running total, no breakdown.
  * Display formatting happens in the UI (web/src/format.ts).
  */
@@ -102,6 +104,20 @@ export class StreamParser {
         this.usage = usage({ input: r.usage.input_tokens, cacheRead: r.usage.cache_read_tokens, output: r.usage.output_tokens });
         this.cumulative = true;
       }
+      return;
+    }
+    if (this.format === "pi-json") {
+      if (ev.type === "session" && typeof ev.id === "string") this.sessionId = ev.id;
+      const m = ev.message;
+      if (ev.type !== "message_end" || m?.role !== "assistant") return;
+      // Each assistant message is one model call of this process: add them up.
+      const u = m.usage && typeof m.usage === "object" ? usage({ input: m.usage.input, cacheRead: m.usage.cacheRead, cacheWrite: m.usage.cacheWrite, output: m.usage.output }) : undefined;
+      if (u) this.usage = this.usage ? add(this.usage, u) : u;
+      const cost = Number(m.usage?.cost?.total);
+      if (Number.isFinite(cost)) this.costUsd = (this.costUsd ?? 0) + cost;
+      const text = Array.isArray(m.content) ? m.content.filter((c: any) => c?.type === "text" && typeof c.text === "string").map((c: any) => c.text).join("") : "";
+      if (m.stopReason === "error" || m.stopReason === "aborted") this.resultError = String(m.errorMessage || `Pi stopped: ${m.stopReason}`);
+      else if (text) { this.result = text; this.resultError = undefined; }
       return;
     }
     if (this.format === "codex-json") {

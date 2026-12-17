@@ -367,3 +367,22 @@ test("end(): a command without a status is marked stopped, not running or succes
   assert.equal(tool.stopped, true);
   assert.notEqual(tool.error, false);
 });
+
+test("Pi --mode json: messages, tools with their results, and a finish line; the prompt is not repeated", () => {
+  const log = j({ type: "session", id: "s1" }) + j({ type: "agent_start" }) + j({ type: "turn_start" }) +
+    j({ type: "message_end", message: { role: "user", content: [{ type: "text", text: "the prompt" }] } }) +
+    j({ type: "message_update", assistantMessageEvent: {} }) +
+    j({ type: "message_end", message: { role: "assistant", content: [{ type: "thinking", thinking: "hmm" }, { type: "text", text: "Looking" }, { type: "toolCall", id: "c1", name: "bash", arguments: { command: "ls" } }], usage: { cost: { total: 0.5 } }, stopReason: "toolUse" } }) +
+    j({ type: "tool_execution_start", toolCallId: "c1", toolName: "bash", args: { command: "ls", timeout: 10 } });
+  const f = new LogFormatter();
+  f.push({ s: "out", t: log });
+  const live = f.blocks();
+  assert.deepEqual(kinds(live), ["system", "thinking", "message", "tool"]);
+  assert.ok(live[3].kind === "tool" && live[3].running && live[3].summary === "ls");
+  f.push({ s: "out", t: j({ type: "tool_execution_end", toolCallId: "c1", toolName: "bash", result: { content: [{ type: "text", text: "a.txt\n" }] }, isError: false }) +
+    j({ type: "agent_end", messages: [{ role: "assistant", usage: { cost: { total: 0.5 } } }, { role: "assistant", usage: { cost: { total: 0.25 } } }] }) + j({ type: "agent_settled" }) });
+  const b = f.blocks();
+  assert.deepEqual(kinds(b), ["system", "thinking", "message", "tool", "done"]);
+  assert.ok(b[3].kind === "tool" && !b[3].running && b[3].result === "a.txt\n" && !b[3].error);
+  assert.ok(b[4].kind === "done" && b[4].title === "Finished · 2 model calls · $0.75");
+});

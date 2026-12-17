@@ -1,6 +1,6 @@
 /**
  * Turns a raw step log (stdout/stderr/loopsmith chunks) into display blocks.
- * Understands Antigravity and Claude stream-json, Codex `exec` text and `--json` events; anything
+ * Understands Antigravity and Claude stream-json, Pi `--mode json`, Codex `exec` text and `--json` events; anything
  * else falls back to plain output. Display only: the pipeline never reads this.
  */
 export type Chunk = { s: "out" | "err" | "sys"; t: string };
@@ -263,6 +263,42 @@ export class LogFormatter {
       case "stream_event":
       case "rate_limit_event":
         return true;
+      // Pi --mode json. Messages show when complete; tools show while they run.
+      case "session": this.add({ kind: "system", text: `Session ${ev.id ?? "?"}` }); return true;
+      case "agent_start": case "turn_start": case "turn_end": case "message_start": case "message_update": case "tool_execution_update": case "agent_settled":
+        return true;
+      case "message_end": {
+        const m = ev.message;
+        if (m?.role !== "assistant") return true; // the prompt, system prompt and tool results (shown on the tool)
+        for (const c of list(m.content)) {
+          if (c.type === "text" && str(c.text) && c.text.trim()) this.add({ kind: "message", text: c.text });
+          else if (c.type === "thinking" && str(c.thinking) && c.thinking.trim()) this.add({ kind: "thinking", text: c.thinking });
+        }
+        if (m.stopReason === "error" || m.stopReason === "aborted") {
+          const detail = String(m.errorMessage || m.stopReason);
+          this.add({ kind: "error", title: readableError(detail), detail });
+        }
+        return true;
+      }
+      case "tool_execution_start": {
+        const b = this.add<Extract<Block, { kind: "tool" }>>({ kind: "tool", id: ev.toolCallId, name: String(ev.toolName ?? "tool"), summary: summarize(ev.args), ...toolDetail(ev.args), running: true });
+        if (ev.toolCallId != null) this.items.set(`pi:${ev.toolCallId}`, b);
+        return true;
+      }
+      case "tool_execution_end": {
+        const b = this.items.get(`pi:${ev.toolCallId}`);
+        if (b?.kind !== "tool") return false;
+        delete b.running;
+        b.result = text(ev.result?.content ?? ev.result);
+        b.error = !!ev.isError;
+        return true;
+      }
+      case "agent_end": {
+        const done = list(ev.messages).filter((m) => m.role === "assistant");
+        const cost = done.reduce((s, m) => s + (Number(m.usage?.cost?.total) || 0), 0);
+        this.add({ kind: "done", title: `Finished · ${done.length} model calls${cost ? ` · $${cost.toFixed(2)}` : ""}` });
+        return true;
+      }
       // Codex exec --json
       case "thread.started": this.add({ kind: "system", text: `Session ${ev.thread_id}` }); return true;
       case "turn.started": return true;

@@ -135,3 +135,33 @@ test("config: the old Codex default (text, no --json) is upgraded; customized Co
   assert.match('{"type":"thread.started","thread_id":"01a1c88b-73c6-76d0"}', new RegExp(got.harnesses.codex.sessionIdPattern!));
   assert.deepEqual(got.harnesses.mine, cfg.harnesses.mine);
 });
+
+test("pi --mode json: session id, summed usage and cost, last assistant text; errors are kept", () => {
+  const msg = (content: object[], input: number, extra = {}) => j({ type: "message_end", message: { role: "assistant", content, usage: { input, output: 5, cacheRead: 100, cacheWrite: 0, totalTokens: input + 105, cost: { total: 0.01 } }, stopReason: "stop", ...extra } });
+  const p = feed(new StreamParser("pi-json"),
+    j({ type: "session", id: "01a2-sess" }) +
+    msg([{ type: "toolCall", id: "c1", name: "bash", arguments: { command: "ls" } }], 10) +
+    j({ type: "message_end", message: { role: "toolResult", content: [{ type: "text", text: "SCORE: 2/10" }] } }) +
+    msg([{ type: "text", text: "SCORE: 9/10" }], 20));
+  assert.equal(p.sessionId, "01a2-sess");
+  assert.equal(p.result, "SCORE: 9/10");
+  assert.deepEqual(p.usage, { input: 30, output: 10, cacheRead: 200, cacheWrite: 0, total: 240 });
+  assert.equal(p.cumulative, false);
+  assert.ok(Math.abs(p.costUsd! - 0.02) < 1e-9);
+  const e = feed(new StreamParser("pi-json"), msg([], 1, { stopReason: "error", errorMessage: "401 bad key" }));
+  assert.equal(e.resultError, "401 bad key");
+});
+
+test("config: the old Pi default (text) is upgraded to --mode json; customized Pi args are kept", async () => {
+  const { loadConfig } = await import("../server/config.ts");
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), "ls-cfg-"));
+  const cfg = defaultConfig();
+  cfg.harnesses.pi = { command: "pi", args: ["-p", "--session-id", "{{newSessionId}}", "{{prompt}}"], resumeArgs: ["-p", "--session", "{{sessionId}}", "{{prompt}}"], continueArgs: ["-c", "-p", "{{prompt}}"] };
+  fs.writeFileSync(path.join(repo, "loopsmith.config.json"), JSON.stringify(cfg));
+  const got = loadConfig(repo).harnesses.pi;
+  assert.equal(got.format, "pi-json");
+  assert.deepEqual(got.resumeArgs, ["-p", "--mode", "json", "--session", "{{sessionId}}", "{{prompt}}"]);
+  cfg.harnesses.pi.args = ["-p", "--model", "x", "{{prompt}}"];
+  fs.writeFileSync(path.join(repo, "loopsmith.config.json"), JSON.stringify(cfg));
+  assert.equal(loadConfig(repo).harnesses.pi.format, undefined);
+});

@@ -118,7 +118,7 @@ Defaults (the Codex and Pi flags are from their docs and are not tested here; ch
 | claude | `claude -p <prompt> --dangerously-skip-permissions --output-format stream-json --verbose` | `… --resume <id>` |
 | codex | `codex exec --json --dangerously-bypass-approvals-and-sandbox --output-last-message <file> <prompt>` | `codex exec <flags> resume <id> <prompt>` |
 | antigravity | `agy --dangerously-skip-permissions --output-format stream-json -p <prompt>` | `agy --conversation <id> <same flags> -p <prompt>` |
-| pi | `pi -p --session-id <new id> <prompt>` | `pi -p --session <id> <prompt>` |
+| pi | `pi -p --mode json --session-id <new id> <prompt>` | `pi -p --mode json --session <id> <prompt>` |
 
 To use Antigravity, install `agy` on your PATH and run it once to sign in. Open **Pipeline**, choose **Google Antigravity CLI** for an agent stage, and save. The model picker reads the slugs from `agy models`. [Google Antigravity CLI setup](https://antigravity.google/docs/cli/getting-started/)
 
@@ -132,6 +132,7 @@ Each agent step shows the tokens its CLI reported: input, output, cache read, ca
 - **Codex** (`codex-json`, `codex exec --json`): `turn.completed.usage` is the running total of the whole Codex session, and its `input_tokens` includes `cached_input_tokens`. loopsmith stores this total and subtracts the total of the earlier step in the same session, so a resumed session is not counted twice. Usage appears when the turn completes.
 - **Codex text output** (older configs without `--json`): only the `tokens used` number (a session running total; Codex counts it without cached input), shown as a total without a breakdown. Older saved configs with the untouched default Codex args are upgraded to `--json` automatically.
 - **Google Antigravity CLI** (`antigravity-stream-json`) reports conversation totals in the final result. Loopsmith subtracts the previous result when a stage resumes that conversation and includes cache reads in the displayed total.
+- **Pi** (`pi-json`, `pi --mode json`): each assistant `message_end` is one model call of that process; loopsmith adds up their usage and cost. The log shows messages and tool calls as they happen. Older saved configs with the untouched default Pi args are upgraded to `--mode json` automatically.
 - Custom harnesses report no usage unless they use one of these formats.
 
 ## Safety
